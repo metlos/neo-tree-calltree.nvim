@@ -3,45 +3,42 @@
 ---Falls back to the innermost enclosing documentSymbol when prepare returns
 ---nothing at the exact position, and signals "no client supports
 ---callHierarchy" when no attached client advertises the capability.
+
 local M = {}
 
-local tree = require("calltree.tree")
+local lsp = require("calltree.resolvers.lsp")
 
--- Requests are merged across clients and must all settle within this window.
-local REQUEST_TIMEOUT_MS = 5000
+---Error handed back when no attached client supports callHierarchy; the
+---auto resolver keys off exactly this string to engage the references
+---fallback.
+M.UNSUPPORTED_ERROR = "no client supports callHierarchy"
 
----@param client table vim.lsp.Client
----@return boolean whether the client advertises callHierarchyProvider
-local function supports_callhierarchy(client)
-  local caps = client.server_capabilities or {}
-  return caps.callHierarchyProvider == true
-end
+local CAPABILITY = "callHierarchyProvider"
 
 ---@param bufnr integer
 ---@return table[] clients attached to bufnr advertising callHierarchyProvider
 local function callhierarchy_clients(bufnr)
-  local clients = {}
-  for _, client in ipairs(vim.lsp.get_clients({ bufnr = bufnr })) do
-    if supports_callhierarchy(client) then
-      table.insert(clients, client)
-    end
-  end
-  return clients
+  return lsp.clients_with_capability(bufnr, CAPABILITY)
 end
 
 ---Prepare the callHierarchy item at a position on one client.
----The handler may fire synchronously (in-process servers) or later.
 ---@param client table vim.lsp.Client
 ---@param bufnr integer
 ---@param position ct.Loc
 ---@param callback fun(result: lsp.CallHierarchyItem[]?)
 local function request_prepare(client, bufnr, position, callback)
-  client:request("textDocument/prepareCallHierarchy", {
-    textDocument = { uri = vim.uri_from_bufnr(bufnr) },
-    position = { line = position[1], character = position[2] },
-  }, function(err, result)
-    callback(err and nil or result)
-  end, bufnr)
+  lsp.request(
+    client,
+    "textDocument/prepareCallHierarchy",
+    {
+      textDocument = { uri = vim.uri_from_bufnr(bufnr) },
+      position = { line = position[1], character = position[2] },
+    },
+    bufnr,
+    function(result, err)
+      callback(err and nil or result)
+    end
+  )
 end
 
 ---Resolve incoming/outgoing edges for an item on one client.
@@ -54,7 +51,7 @@ end
 ---@param callback fun(result: lsp.CallHierarchyItem[]?)
 local function request_edges(client, bufnr, direction, item, callback)
   local method = direction == "callers" and "callHierarchy/incomingCalls" or "callHierarchy/outgoingCalls"
-  client:request(method, { item = item }, function(err, result)
+  lsp.request(client, method, { item = item }, bufnr, function(result, err)
     local items = {}
     for _, call in ipairs(err and {} or result or {}) do
       local edge = direction == "callers" and call.from or call.to
@@ -63,57 +60,7 @@ local function request_edges(client, bufnr, direction, item, callback)
       end
     end
     callback(items)
-  end, bufnr)
-end
-
----Deduplicate callHierarchy items by stable key (uri + range + name).
----@param items lsp.CallHierarchyItem[]
----@return lsp.CallHierarchyItem[]
-local function dedupe(items)
-  local seen, unique = {}, {}
-  for _, item in ipairs(items) do
-    local key = tree.item_key(item)
-    if not seen[key] then
-      seen[key] = true
-      table.insert(unique, item)
-    end
-  end
-  return unique
-end
-
----Run per-client request functions, merge their item lists, dedupe by key,
----and call back once — when all complete or after the timeout, whichever
----comes first (late responses after the timeout are dropped).
----@param starts table fun(done: fun(result: lsp.CallHierarchyItem[]?))
----@param callback fun(items: lsp.CallHierarchyItem[])
-local function merge_requests(starts, callback)
-  local results, remaining, settled = {}, #starts, false
-  local finish = function()
-    if settled then
-      return
-    end
-    settled = true
-    local items = {}
-    for _, result in ipairs(results) do
-      for _, item in ipairs(result) do
-        table.insert(items, item)
-      end
-    end
-    callback(dedupe(items))
-  end
-
-  for _, start in ipairs(starts) do
-    start(function(result)
-      if result then
-        table.insert(results, result)
-      end
-      remaining = remaining - 1
-      if remaining == 0 then
-        finish()
-      end
-    end)
-  end
-  vim.defer_fn(finish, REQUEST_TIMEOUT_MS)
+  end)
 end
 
 ---Rank an item for best-match picking: containing the position beats not
@@ -144,58 +91,6 @@ local function pick_best(position, items)
   return best
 end
 
----Convert a DocumentSymbol to a callHierarchy item shaped for the tree.
----@param sym table lsp.DocumentSymbol
----@param uri string
----@return lsp.CallHierarchyItem
-local function symbol_to_item(sym, uri)
-  return {
-    name = sym.name,
-    kind = sym.kind,
-    uri = uri,
-    range = sym.range,
-    selectionRange = sym.selectionRange or sym.range,
-  }
-end
-
----Find the innermost documentSymbol containing position, flattened from the
----hierarchy; deeper symbols win over their ancestors.
----@param symbols table? lsp.DocumentSymbol[]
----@param position ct.Loc
----@param depth integer
----@param uri string uri of the buffer the symbols came from
----@param best { depth: integer, item: lsp.CallHierarchyItem }?
----@return { depth: integer, item: lsp.CallHierarchyItem }?
-local function innermost_symbol(symbols, position, depth, uri, best)
-  for _, sym in ipairs(symbols or {}) do
-    local range = sym.range or (sym.location and sym.location.range)
-    local contains = range and range.start.line <= position[1] and position[1] <= range["end"].line
-    if contains and (best == nil or depth > best.depth) then
-      best = { depth = depth, item = symbol_to_item(sym, uri) }
-    end
-    best = innermost_symbol(sym.children, position, depth + 1, uri, best)
-  end
-  return best
-end
-
----Innermost enclosing documentSymbol for a position, via one client.
----@param client table vim.lsp.Client
----@param bufnr integer
----@param position ct.Loc
----@param callback fun(item: lsp.CallHierarchyItem?)
-local function enclosing_symbol(client, bufnr, position, callback)
-  client:request("textDocument/documentSymbol", {
-    textDocument = { uri = vim.uri_from_bufnr(bufnr) },
-  }, function(err, result)
-    if err or type(result) ~= "table" then
-      callback(nil)
-      return
-    end
-    local best = innermost_symbol(result, position, 0, vim.uri_from_bufnr(bufnr), nil)
-    callback(best and best.item or nil)
-  end, bufnr)
-end
-
 ---Resolve the callable at a buffer position into a callHierarchy item:
 ---prepare at the position first, innermost enclosing documentSymbol as
 ---fallback when prepare yields nothing usable.
@@ -205,7 +100,7 @@ M.item_at = function(args, callback)
   local bufnr, position = args.bufnr, args.position
   local clients = callhierarchy_clients(bufnr)
   if #clients == 0 then
-    callback("no client supports callHierarchy")
+    callback(M.UNSUPPORTED_ERROR)
     return
   end
 
@@ -217,13 +112,14 @@ M.item_at = function(args, callback)
       end)
     end
   end, clients)
-  merge_requests(starts, function(items)
+  lsp.merge_requests(starts, lsp.dedupe_flattened, function(items)
     local item = items[1]
     if item then
       callback(nil, item)
       return
     end
-    enclosing_symbol(clients[1], bufnr, position, function(sym)
+    lsp.request_document_symbols(clients[1], bufnr, function(symbols)
+      local sym = lsp.innermost_containing(symbols, position, vim.uri_from_bufnr(bufnr))
       if sym then
         callback(nil, sym)
       else
@@ -242,7 +138,7 @@ M.children = function(args, callback)
   local bufnr = vim.uri_to_bufnr(item.uri)
   local clients = callhierarchy_clients(bufnr)
   if #clients == 0 then
-    callback("no client supports callHierarchy")
+    callback(M.UNSUPPORTED_ERROR)
     return
   end
   local starts = vim.tbl_map(function(client)
@@ -250,7 +146,7 @@ M.children = function(args, callback)
       request_edges(client, bufnr, direction, item, done)
     end
   end, clients)
-  merge_requests(starts, function(items)
+  lsp.merge_requests(starts, lsp.dedupe_flattened, function(items)
     callback(nil, items)
   end)
 end
