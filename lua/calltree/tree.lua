@@ -1,0 +1,152 @@
+---Build and manipulate the calltree's neo-tree node tree from LSP callHierarchy items.
+---Pure data manipulation: no vim API, no windows — unit-testable headless.
+local kinds = require("calltree.kinds")
+
+local M = {}
+
+---@alias ct.Key string node identity: "<uri>#<range>#<name>"
+---@alias ct.Direction "callers"|"callees"
+
+---@class ct.Item : lsp.CallHierarchyItem subset used by the tree
+---@field name string
+---@field kind integer?
+---@field uri string
+---@field range lsp.Range
+---@field selectionRange lsp.Range?
+---@field detail string?
+
+---@class ct.NodeExtra
+---@field kind neotree.LspKindDisplay
+---@field key ct.Key identity of the callable (uri + range + name)
+---@field position ct.Loc start of the symbol's definition range
+---@field end_position ct.Loc end of the symbol's definition range
+---@field selection_range ct.LocRange range of the symbol's name (jump target)
+---@field item ct.Item the underlying callHierarchy item
+---@field direction ct.Direction? direction of the tree (root node only)
+---@field loaded boolean? whether the node's children were fetched already
+
+---@class ct.Node
+---@field id string neo-tree node id
+---@field name string
+---@field type "root"|"symbol"
+---@field path string buffer uri/path
+---@field children ct.Node[]?
+---@field extra ct.NodeExtra
+
+local function loc_of(position)
+  return { position.line, position.character }
+end
+
+local function range_of(range)
+  return { start = loc_of(range.start), ["end"] = loc_of(range["end"]) }
+end
+
+---Stable identity for a callable across resolvers: uri + full range + name.
+---@param item ct.Item
+---@return ct.Key
+M.item_key = function(item)
+  local r = item.range or item.selectionRange
+  return string.format(
+    "%s#%d:%d-%d:%d#%s",
+    item.uri,
+    r.start.line,
+    r.start.character,
+    r["end"].line,
+    r["end"].character,
+    item.name
+  )
+end
+
+---Build a symbol node from a callHierarchy item.
+---@param id string neo-tree node id
+---@param item ct.Item
+---@return ct.Node
+M.make_node = function(id, item)
+  ---@type ct.Node
+  local node = {
+    id = id,
+    name = item.name,
+    type = "symbol",
+    path = item.uri,
+    children = {},
+    extra = {
+      kind = kinds.get_kind(item.kind),
+      key = M.item_key(item),
+      item = item,
+    },
+  }
+  local r = item.range or item.selectionRange
+  node.extra.position = loc_of(r.start)
+  node.extra.end_position = loc_of(r["end"])
+  if item.selectionRange then
+    node.extra.selection_range = range_of(item.selectionRange)
+  else
+    node.extra.selection_range = range_of(r)
+  end
+  return node
+end
+
+---Build the tree root: a container node whose single child is the resolved callable.
+---The container carries the direction so commands can flip it.
+---@param item ct.Item the resolved root callable
+---@param direction ct.Direction
+---@return ct.Node
+M.make_root = function(item, direction)
+  local child = M.make_node("calltree_root.1", item)
+  return {
+    id = "calltree_root",
+    name = M.direction_label(direction) .. " " .. item.name,
+    type = "root",
+    path = item.uri,
+    children = { child },
+    extra = { kind = kinds.get_kind(0), key = "root", direction = direction },
+  }
+end
+
+---Direction display label used in the root node's name.
+---@param direction ct.Direction
+---@return string
+M.direction_label = function(direction)
+  if direction == "callers" then
+    return "Callers of"
+  elseif direction == "callees" then
+    return "Callees of"
+  end
+  return "Calls"
+end
+
+---Append resolved children under the node with the given id, in place.
+---@param root ct.Node the tree root from make_root
+---@param parent_id string id of the node receiving children
+---@param children ct.Item[] resolved callHierarchy items
+---@return ct.Node[] the appended nodes
+M.append_children = function(root, parent_id, children)
+  local function find(node)
+    if node.id == parent_id then
+      return node
+    end
+    for _, child in ipairs(node.children or {}) do
+      local hit = find(child)
+      if hit then
+        return hit
+      end
+    end
+    return nil
+  end
+
+  local parent = find(root)
+  if not parent then
+    return {}
+  end
+  parent.extra.loaded = true
+  parent.children = parent.children or {}
+  local appended = {}
+  for i, item in ipairs(children or {}) do
+    local node = M.make_node(parent_id .. "." .. i, item)
+    table.insert(parent.children, node)
+    table.insert(appended, node)
+  end
+  return appended
+end
+
+return M
