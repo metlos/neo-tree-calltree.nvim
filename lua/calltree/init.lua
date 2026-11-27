@@ -4,7 +4,7 @@
 local utils = require("neo-tree.utils")
 local renderer = require("neo-tree.ui.renderer")
 local tree = require("calltree.tree")
-local mock_resolver = require("calltree.resolvers.mock")
+local callhierarchy = require("calltree.resolvers.callhierarchy")
 
 local default_direction = "callers"
 
@@ -51,7 +51,8 @@ M.navigate = function(state, path, path_to_reveal, callback, async)
   state.path = vim.api.nvim_buf_get_name(state.lsp_bufnr)
 
   local direction = state.extra and state.extra.direction or default_direction
-  local resolver = state.extra and state.extra.resolver or mock_resolver.new({})
+  -- The callHierarchy resolver is the default; tests override via state.extra.
+  local resolver = state.extra and state.extra.resolver or callhierarchy
 
   local row, col = unpack(vim.api.nvim_win_get_cursor(state.lsp_winid)) --[[@diagnostic disable-line:deprecated]]
   resolver.item_at({
@@ -117,8 +118,6 @@ M.default_config = {
 ---@param config neotree.Config.Calltree
 ---@param global_config neotree.Config.Base
 M.setup = function(config, global_config)
-  -- Resolver selection lands with the callHierarchy resolver ticket; the mock
-  -- resolver stands in until then. state.extra overrides win for tests.
   default_direction = config.direction or "callers"
 end
 
