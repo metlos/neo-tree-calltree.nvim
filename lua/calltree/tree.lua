@@ -119,22 +119,10 @@ end
 ---@param root ct.Node the tree root from make_root
 ---@param parent_id string id of the node receiving children
 ---@param children ct.Item[] resolved callHierarchy items
+---@param cycle_keys table<string, boolean>? ancestor-path keys
 ---@return ct.Node[] the appended nodes
-M.append_children = function(root, parent_id, children)
-  local function find(node)
-    if node.id == parent_id then
-      return node
-    end
-    for _, child in ipairs(node.children or {}) do
-      local hit = find(child)
-      if hit then
-        return hit
-      end
-    end
-    return nil
-  end
-
-  local parent = find(root)
+M.append_children = function(root, parent_id, children, cycle_keys)
+  local parent = M.find_node(root, parent_id)
   if not parent then
     return {}
   end
@@ -142,11 +130,68 @@ M.append_children = function(root, parent_id, children)
   parent.children = parent.children or {}
   local appended = {}
   for i, item in ipairs(children or {}) do
-    local node = M.make_node(parent_id .. "." .. i, item)
+    local node = M.make_child_node(parent_id, i, item, cycle_keys)
     table.insert(parent.children, node)
     table.insert(appended, node)
   end
   return appended
+end
+
+---Build one resolved child node; a child whose key is in `cycle_keys`
+---(ancestor-path keys) is rendered as a non-expandable repeat marker.
+---@param parent_id string id of the node receiving the child
+---@param index integer position among the resolved children
+---@param item ct.Item resolved callHierarchy item
+---@param cycle_keys table<string, boolean>? ancestor-path keys
+---@return ct.Node
+M.make_child_node = function(parent_id, index, item, cycle_keys)
+  local node = M.make_node(parent_id .. "." .. index, item)
+  if cycle_keys and cycle_keys[M.item_key(item)] then
+    node.name = item.name .. " ↻ recursive"
+    node.children = {}
+    node.extra.recursive = true
+    node.extra.loaded = true
+  end
+  return node
+end
+
+---Find the node with the given id anywhere in the tree.
+---@param root ct.Node
+---@param id string
+---@return ct.Node?
+M.find_node = function(root, id)
+  if root.id == id then
+    return root
+  end
+  for _, child in ipairs(root.children or {}) do
+    local hit = M.find_node(child, id)
+    if hit then
+      return hit
+    end
+  end
+  return nil
+end
+
+---Keys of the container root and every node on the path down to the node
+---with the given id — the ancestor set for cycle marking.
+---@param root ct.Node
+---@param id string
+---@return string[]
+M.path_keys = function(root, id)
+  if root.id == id then
+    return { root.extra.key }
+  end
+  for _, child in ipairs(root.children or {}) do
+    local sub = M.path_keys(child, id)
+    if sub then
+      local keys = { root.extra.key }
+      for _, key in ipairs(sub) do
+        table.insert(keys, key)
+      end
+      return keys
+    end
+  end
+  return nil
 end
 
 return M

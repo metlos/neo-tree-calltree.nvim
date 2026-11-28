@@ -2,9 +2,7 @@
 --or read the state of this source.
 
 local utils = require("neo-tree.utils")
-local renderer = require("neo-tree.ui.renderer")
-local tree = require("calltree.tree")
-local auto = require("calltree.resolvers.auto")
+local commands = require("calltree.commands")
 
 local default_direction = "callers"
 
@@ -13,30 +11,6 @@ local M = {
   name = "calltree",
   display_name = " 󰬌 Calltree ",
 }
-
-local get_state = function()
-  return require("neo-tree.sources.manager").get_state(M.name)
-end
-
----Render the tree built for `state` into the neo-tree window.
----@param state neotree.State
----@param root ct.Node?
-local function show(state, root)
-  if not root then
-    renderer.show_nodes({
-      {
-        id = "calltree_root",
-        name = "No callable found at cursor",
-        type = "root",
-        path = state.path or "",
-        children = {},
-        extra = { kind = require("calltree.kinds").get_kind(0), key = "root" },
-      },
-    }, state)
-    return
-  end
-  renderer.show_nodes({ root }, state)
-end
 
 ---Navigate the calltree source: resolve the callable under the cursor of the
 ---originating buffer and render root + one level of children.
@@ -51,36 +25,15 @@ M.navigate = function(state, path, path_to_reveal, callback, async)
   state.path = vim.api.nvim_buf_get_name(state.lsp_bufnr)
 
   local direction = state.extra and state.extra.direction or default_direction
-  -- Auto resolver: callHierarchy with references fallback; tests override
-  -- via state.extra.
-  local resolver = state.extra and state.extra.resolver or auto
+  state.extra = state.extra or {}
+  state.extra.direction = direction
+  state.extra.root_item = nil
 
   local row, col = unpack(vim.api.nvim_win_get_cursor(state.lsp_winid)) --[[@diagnostic disable-line:deprecated]]
-  resolver.item_at({
-    bufnr = state.lsp_bufnr,
-    position = { row - 1, col },
-  }, function(err, root_item)
-    if err or not root_item then
-      show(state, nil)
-      if type(callback) == "function" then
-        callback()
-      end
-      return
+  commands.navigate(state, { row - 1, col }, function()
+    if type(callback) == "function" then
+      callback()
     end
-    local root = tree.make_root(root_item, direction)
-    local root_node = root.children[1]
-    resolver.children({
-      direction = direction,
-      item = root_node.extra.item,
-    }, function(children_err, items)
-      if not children_err and items then
-        tree.append_children(root, root_node.id, items)
-      end
-      show(state, root)
-      if type(callback) == "function" then
-        callback()
-      end
-    end)
   end)
 end
 
@@ -111,6 +64,9 @@ M.default_config = {
     mappings = {
       ["<cr>"] = "jump_to_symbol",
       ["o"] = "jump_to_symbol",
+      ["<tab>"] = "expand_node",
+      ["r"] = "re_root",
+      ["d"] = "toggle_direction",
     },
   },
 }
