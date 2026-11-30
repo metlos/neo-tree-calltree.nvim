@@ -23,6 +23,9 @@ M.navigate = function(state, path, path_to_reveal, callback, async)
   state.lsp_winid, _ = utils.get_appropriate_window(state)
   state.lsp_bufnr = vim.api.nvim_win_get_buf(state.lsp_winid)
   state.path = vim.api.nvim_buf_get_name(state.lsp_bufnr)
+  -- clean render: a later :Neotree calltree focuses the window instead of
+  -- re-navigating at the code window's cursor (filesystem pattern)
+  state.dirty = false
 
   local direction = state.extra and state.extra.direction or default_direction
   state.extra = state.extra or {}
@@ -62,15 +65,17 @@ M.default_config = {
   },
   window = {
     mappings = {
-      ["<cr>"] = "jump_to_symbol",
+      ["<cr>"] = "toggle_node",
       ["o"] = "jump_to_symbol",
-      ["<tab>"] = "expand_node",
+      ["R"] = "refresh_root",
       ["r"] = "re_root",
       ["d"] = "toggle_direction",
       ["p"] = {
         "toggle_preview",
         config = { use_float = true },
       },
+      -- neo-tree's global <tab> = select has no meaning here
+      ["<tab>"] = "noop",
     },
   },
 }

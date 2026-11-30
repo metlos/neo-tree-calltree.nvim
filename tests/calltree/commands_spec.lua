@@ -82,6 +82,10 @@ local function wait_for(predicate)
   assert.is_truthy(vim.wait(2000, predicate, 50), "condition not met in time")
 end
 
+local function get_resolver(state)
+  return state.extra and state.extra.resolver or require("calltree.resolvers.auto")
+end
+
 local function open_calltree()
   local state = manager.get_state("calltree")
   state.extra = { direction = "callers", resolver = fresh_resolver() }
@@ -140,6 +144,193 @@ describe("calltree commands", function()
       return state.tree:get_node(id).name
     end, bar:get_child_ids())
     assert.same({ "main ↻ recursive", "baz" }, names)
+  end)
+
+  describe("toggle_node", function()
+    it("collapses an expanded node", function()
+      local state = open_calltree()
+      wait_for(function()
+        return state.tree:get_node("calltree_root.1") ~= nil
+      end)
+      local bar = state.tree:get_node("calltree_root.1")
+      state.commands.expand_node(state, bar)
+      wait_for(function()
+        return state.tree:get_node("calltree_root.1.1") ~= nil
+      end)
+      assert.is_truthy(bar:is_expanded(), "precondition: expanded")
+
+      state.commands.toggle_node(state, bar)
+
+      assert.is_falsy(bar:is_expanded(), "collapsed after toggle")
+    end)
+
+    it("re-expands an already loaded collapsed node without refetching", function()
+      local state = open_calltree()
+      wait_for(function()
+        return state.tree:get_node("calltree_root.1") ~= nil
+      end)
+      local bar = state.tree:get_node("calltree_root.1")
+      state.commands.expand_node(state, bar)
+      wait_for(function()
+        return state.tree:get_node("calltree_root.1.1") ~= nil
+      end)
+      state.commands.toggle_node(state, bar)
+      assert.is_falsy(bar:is_expanded(), "precondition: collapsed")
+
+      local calls = 0
+      local resolver = get_resolver(state)
+      local orig_children = resolver.children
+      resolver.children = function(args, cb)
+        calls = calls + 1
+        return orig_children(args, cb)
+      end
+
+      state.commands.toggle_node(state, bar)
+
+      assert.is_truthy(bar:is_expanded(), "expanded again")
+      assert.equal(0, calls, "no refetch for a loaded node")
+      assert.is_truthy(state.tree:get_node("calltree_root.1.1"), "children kept")
+    end)
+
+    it("lazily fetches a not-yet-loaded node", function()
+      local state = open_calltree()
+      wait_for(function()
+        return state.tree:get_node("calltree_root.1") ~= nil
+      end)
+      local bar = state.tree:get_node("calltree_root.1")
+
+      state.commands.toggle_node(state, bar)
+
+      wait_for(function()
+        return state.tree:get_node("calltree_root.1") ~= nil and state.tree:get_node("calltree_root.1").loaded
+      end)
+      assert.is_truthy(state.tree:get_node("calltree_root.1"):is_expanded(), "expanded after lazy fetch")
+      assert.is_truthy(state.tree:get_node("calltree_root.1.1"), "children placed")
+    end)
+
+    it("is a no-op on a childless leaf", function()
+      local state = open_calltree()
+      wait_for(function()
+        return state.tree:get_node("calltree_root.2") ~= nil
+      end)
+      local qux = state.tree:get_node("calltree_root.2")
+      state.commands.expand_node(state, qux)
+      wait_for(function()
+        return state.tree:get_node("calltree_root.2").loaded
+      end)
+
+      local calls = 0
+      local resolver = get_resolver(state)
+      local orig_children = resolver.children
+      resolver.children = function(args, cb)
+        calls = calls + 1
+        return orig_children(args, cb)
+      end
+      state.commands.toggle_node(state, state.tree:get_node("calltree_root.2"))
+
+      assert.equal(0, calls, "no fetch for a childless node")
+    end)
+  end)
+
+  describe("refresh_root", function()
+    it("re-renders from the stored root item with expansion collapsed", function()
+      local state = open_calltree()
+      wait_for(function()
+        return state.tree:get_node("calltree_root.1") ~= nil
+      end)
+      local bar = state.tree:get_node("calltree_root.1")
+      state.commands.expand_node(state, bar)
+      wait_for(function()
+        return state.tree:get_node("calltree_root.1.1") ~= nil
+      end)
+
+      state.commands.refresh_root(state)
+
+      wait_for(function()
+        local root = state.tree:get_nodes()[1]
+        return root ~= nil and root.id == "calltree_root" and root:get_child_ids() ~= nil and #root:get_child_ids() > 0
+      end)
+      local root = state.tree:get_nodes()[1]
+      assert.equal("Callers of main", root.name, "same focus re-rendered")
+      assert.is_truthy(root:is_expanded(), "root stays expanded")
+      local bar2 = state.tree:get_node("calltree_root.1")
+      assert.is_falsy(bar2:is_expanded(), "child expansion collapsed")
+      assert.is_nil(bar2.loaded, "children refetch lazily on re-expand")
+    end)
+
+    it("drops a fetch that was in flight when refresh_root fired", function()
+      -- resolver whose bar-children fetch completes only when flushed,
+      -- so it lands after refresh_root has replaced the tree
+      local pending = {}
+      local state = manager.get_state("calltree")
+      state.extra = {
+        direction = "callers",
+        resolver = {
+          item_at = function(_, cb)
+            cb(nil, main_item())
+          end,
+          children = function(args, cb)
+            if args.item.name == "main" then
+              cb(nil, { bar_item() })
+            else
+              table.insert(pending, function()
+                cb(nil, { main_item() })
+              end)
+            end
+          end,
+        },
+      }
+      vim.cmd("Neotree calltree left")
+      wait_for(function()
+        return state.tree:get_node("calltree_root.1") ~= nil
+      end)
+
+      state.commands.toggle_node(state, state.tree:get_node("calltree_root.1"))
+      state.commands.refresh_root(state)
+      wait_for(function()
+        local root = state.tree:get_nodes()[1]
+        return root ~= nil and #root:get_child_ids() > 0
+      end)
+
+      -- the stale fetch completes now, against the re-rendered tree
+      for _, flush in ipairs(pending) do
+        flush()
+      end
+
+      local bar = state.tree:get_node("calltree_root.1")
+      assert.is_truthy(bar, "fresh bar rendered")
+      assert.is_nil(bar.loaded, "stale fetch must not load the fresh node")
+      assert.is_nil(state.tree:get_node("calltree_root.1.1"), "no orphan children placed")
+    end)
+  end)
+
+  describe("re-invoke while open", function()
+    it("focuses the tree without re-navigating at the code window cursor", function()
+      local state = open_calltree()
+      wait_for(function()
+        return state.tree:get_node("calltree_root.1") ~= nil
+      end)
+      assert.is_falsy(state.dirty, "navigate clears the dirty flag")
+
+      local resolves = 0
+      local resolver = state.extra.resolver
+      local orig_item_at = resolver.item_at
+      resolver.item_at = function(args, cb)
+        resolves = resolves + 1
+        return orig_item_at(args, cb)
+      end
+      local bar_before = state.tree:get_node("calltree_root.1")
+
+      -- move the code-window cursor elsewhere; a re-invoke must not re-root
+      vim.api.nvim_set_current_win(state.lsp_winid)
+      vim.api.nvim_win_set_cursor(state.lsp_winid, { 2, 3 })
+
+      vim.cmd("Neotree calltree left")
+
+      assert.equal(0, resolves, "no second resolution while open")
+      assert.equal(state.winid, vim.api.nvim_get_current_win(), "tree focused")
+      assert.equal(bar_before, state.tree:get_node("calltree_root.1"), "nodes untouched")
+    end)
   end)
 
   it("marks children that repeat an ancestor as non-expandable", function()

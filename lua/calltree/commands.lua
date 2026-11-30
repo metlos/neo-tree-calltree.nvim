@@ -49,6 +49,20 @@ local function ancestor_keys(state, node)
   return keys
 end
 
+---Collapse every expanded node in the live tree. draw() preserves the old
+---tree's expansion by node id, which would leak into the fresh nodes; the
+---tree object itself is kept so nui renders in place (a replaced tree
+---object would leave the buffer's stale tail lines behind).
+---@param state neotree.State
+local function collapse_expansion(state)
+  if not state.tree then
+    return
+  end
+  for _, id in ipairs(renderer.get_expanded_nodes(state.tree)) do
+    state.tree:get_node(id):collapse()
+  end
+end
+
 ---Render the current focus item and one level of children under it.
 ---Rebuilds the whole tree from state.extra.root_item, preserving nothing —
 ---expansion state resets, which is what re-root and toggle want.
@@ -75,6 +89,7 @@ local function render_focus(state, callback)
   local direction = get_direction(state)
   local root = tree.make_root(root_item, direction)
   local resolver = get_resolver(state)
+  collapse_expansion(state)
   resolver.children({
     direction = direction,
     item = root_item,
@@ -149,12 +164,11 @@ M.expand_node = function(state, node)
   renderer.show_nodes({ placeholder }, state, node.id)
 
   resolver.children({ direction = direction, item = item }, function(children_err, items)
-    -- The tree may have been re-rooted or closed while the fetch was in
-    -- flight; only place children if the node is still alive.
-    local still_there = pcall(function()
-      state.tree:get_node(node.id)
-    end)
-    if not still_there then
+    -- The tree may have been re-rooted, refreshed or closed while the fetch
+    -- was in flight. nui detaches replaced nodes (node._tree = nil), and a
+    -- re-render reuses ids, so only node-to-tree identity is a reliable
+    -- staleness check.
+    if node._tree ~= state.tree then
       return
     end
     local fetched = not children_err and items or {}
@@ -166,6 +180,37 @@ M.expand_node = function(state, node)
     end
     renderer.show_nodes(children, state, node.id)
   end)
+end
+
+---Strict expand/collapse toggle. On an expanded node: collapse. On a
+---collapsed node with children: expand. On a not-yet-loaded node: lazy fetch
+---through the resolver (placeholder mechanics as in expand_node). No-ops on
+---non-expandable nodes: childless leaves, recursive markers, the root.
+---@param state neotree.State
+---@param node NuiTree.Node? defaults to the node under the cursor
+M.toggle_node = function(state, node)
+  node = node or state.tree:get_node()
+  if node.extra.recursive or node.type == "root" then
+    return
+  end
+  if node:is_expanded() then
+    node:collapse()
+    renderer.redraw(state)
+    return
+  end
+  if node.loaded then
+    node:expand()
+    renderer.redraw(state)
+    return
+  end
+  M.expand_node(state, node)
+end
+
+---Re-render the tree from the stored root item: children refetch lazily on
+---re-expand. Expansion state resets, as in re-root.
+---@param state neotree.State
+M.refresh_root = function(state)
+  render_focus(state)
 end
 
 ---Make the node under the cursor (or the given node) the new tree root,
