@@ -15,6 +15,15 @@ M.UNSUPPORTED_ERROR = "no client supports references"
 
 local CAPABILITY = "referencesProvider"
 
+---Kinds that can hold a call tree edge: only these qualify as root,
+---caller or callee when attributing positions to enclosing documentSymbols.
+---LuaLS emits symbols for variables, params and blocks nested inside
+---functions; without the filter those capture the reference hits instead.
+local CALLABLE_KINDS = {
+  [6] = true, -- Method
+  [12] = true, -- Function
+}
+
 ---Per-buffer documentSymbol cache, invalidated by changedtick so buffer
 ---edits trigger a refetch. Keyed by bufnr (buffer lifetime scope).
 local symbol_cache = {}
@@ -47,7 +56,7 @@ M.item_at = function(args, callback)
     return
   end
   lsp.request_document_symbols(clients[1], bufnr, function(symbols)
-    local sym = lsp.innermost_containing(symbols, position, vim.uri_from_bufnr(bufnr))
+    local sym = lsp.innermost_containing(symbols, position, vim.uri_from_bufnr(bufnr), CALLABLE_KINDS)
     if sym then
       callback(nil, sym)
     else
@@ -75,7 +84,7 @@ local function attribute_hits(client, hits, callback)
   for _, loc in ipairs(hits) do
     symbols_of(client, loc.uri, function(symbols)
       local position = { loc.range.start.line, loc.range.start.character }
-      local enclosing = lsp.innermost_containing(symbols, position, loc.uri)
+      local enclosing = lsp.innermost_containing(symbols, position, loc.uri, CALLABLE_KINDS)
       if enclosing then
         enclosing.call_range = loc.range
         table.insert(callers, enclosing)
@@ -162,7 +171,7 @@ local function resolve_definition(client, position, uri, callback)
       end
       symbols_of(client, first.uri, function(symbols)
         local def_position = { first.range.start.line, first.range.start.character }
-        local enclosing = symbols and lsp.innermost_containing(symbols, def_position, first.uri) or nil
+        local enclosing = symbols and lsp.innermost_containing(symbols, def_position, first.uri, CALLABLE_KINDS) or nil
         if enclosing then
           callback(enclosing)
         else

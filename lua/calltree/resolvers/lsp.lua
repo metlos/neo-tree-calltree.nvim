@@ -125,20 +125,47 @@ function M.symbol_to_item(sym, uri)
   }
 end
 
+---Whether a position lies within a symbol's range, characters included.
+---Servers report single-line symbols (variables, params) whose line spans
+---the whole statement, so line-only comparison would falsely contain hits
+---elsewhere on that line.
+---@param range lsp.Range?
+---@param position ct.Loc
+---@return boolean
+local function range_contains(range, position)
+  if not range then
+    return false
+  end
+  if range.start.line > position[1] or range["end"].line < position[1] then
+    return false
+  end
+  if range.start.line == position[1] and range.start.character > position[2] then
+    return false
+  end
+  if range["end"].line == position[1] and range["end"].character < position[2] then
+    return false
+  end
+  return true
+end
+
 ---Find the innermost documentSymbol whose range contains position, deeper
----symbols winning over their ancestors.
+---symbols winning over their ancestors. When `kinds` is given, only symbols
+---of those SymbolKinds qualify: the references resolver passes callable
+---kinds so hits attribute to enclosing functions, not to the variables,
+---params or blocks LuaLS nests inside them.
 ---@param symbols table? lsp.DocumentSymbol[]
 ---@param position ct.Loc
 ---@param uri string uri of the buffer the symbols came from
+---@param kinds table<integer, boolean>? allowed SymbolKind ids; nil = all
 ---@return lsp.CallHierarchyItem? nil when nothing contains position
-function M.innermost_containing(symbols, position, uri)
+function M.innermost_containing(symbols, position, uri, kinds)
   local best, best_depth
 
   local function walk(syms, depth)
     for _, sym in ipairs(syms or {}) do
       local range = sym.range or (sym.location and sym.location.range)
-      local contains = range and range.start.line <= position[1] and position[1] <= range["end"].line
-      if contains and (best == nil or depth > best_depth) then
+      local contains = range_contains(range, position)
+      if contains and (kinds == nil or kinds[sym.kind]) and (best == nil or depth > best_depth) then
         best = M.symbol_to_item(sym, uri)
         best_depth = depth
       end

@@ -158,6 +158,69 @@ describe("references resolver", function()
       assert.same({ "bar" }, names_of(out.result))
     end)
 
+    it("attributes to the enclosing function, not a Variable child symbol (LuaLS)", function()
+      -- LuaLS emits a Variable symbol for `local x = target()` whose range
+      -- spans the whole assignment line and nests inside the caller function
+      local routes = {
+        ["textDocument/references"] = function()
+          return { hit("file:///b6.lua", 6) }
+        end,
+        ["textDocument/documentSymbol"] = function(p)
+          if p.textDocument.uri == "file:///b6.lua" then
+            return {
+              fn_sym("caller", 0, 20, {
+                {
+                  name = "x",
+                  kind = 13, -- Variable
+                  range = { start = { line = 6, character = 6 }, ["end"] = { line = 6, character = 24 } },
+                  selectionRange = { start = { line = 6, character = 6 }, ["end"] = { line = 6, character = 7 } },
+                  children = {},
+                },
+              }),
+            }
+          end
+          return {}
+        end,
+      }
+      local restore = fake_lsp({ make_client(routes) })
+      finally(restore)
+
+      local out = resolve(refs.children, { direction = "callers", item = item("foo", "file:///a6.lua", 0, 4) })
+      assert.same({ "caller" }, names_of(out.result))
+    end)
+
+    it("attributes to the enclosing function, not a param symbol (LuaLS)", function()
+      -- single-line caller `local function caller(fn) fn() end`: the param
+      -- `fn` is a Constant-kind symbol nested deeper than `caller`, and the
+      -- fn() hit shares its line, so line-only containment captures it
+      local routes = {
+        ["textDocument/references"] = function()
+          return { hit("file:///b10.lua", 0) }
+        end,
+        ["textDocument/documentSymbol"] = function(p)
+          if p.textDocument.uri == "file:///b10.lua" then
+            return {
+              fn_sym("caller", 0, 20, {
+                {
+                  name = "fn",
+                  kind = 14, -- Constant (funcargs in LuaLS)
+                  range = { start = { line = 0, character = 28 }, ["end"] = { line = 0, character = 30 } },
+                  selectionRange = { start = { line = 0, character = 28 }, ["end"] = { line = 0, character = 30 } },
+                  children = {},
+                },
+              }),
+            }
+          end
+          return {}
+        end,
+      }
+      local restore = fake_lsp({ make_client(routes) })
+      finally(restore)
+
+      local out = resolve(refs.children, { direction = "callers", item = item("foo", "file:///a10.lua", 0, 4) })
+      assert.same({ "caller" }, names_of(out.result))
+    end)
+
     it("errors when no client supports references", function()
       local restore = fake_lsp({ make_client({}, { documentSymbolProvider = true }) })
       finally(restore)
@@ -309,6 +372,31 @@ describe("references resolver", function()
       finally(restore)
 
       local out = resolve(refs.item_at, { bufnr = bufnr, position = { 20, 0 } })
+      assert.equal("no callable found", out.err)
+    end)
+
+    it("errors when the cursor sits on a non-callable symbol (LuaLS)", function()
+      -- cursor on `local x = 5`: innermost symbol is a Variable, not a
+      -- callable — a call tree rooted there is meaningless
+      local bufnr = vim.api.nvim_create_buf(false, true)
+      vim.api.nvim_buf_set_name(bufnr, "/tmp/refs-item-at-var.lua")
+      local routes = {
+        ["textDocument/documentSymbol"] = function()
+          return {
+            {
+              name = "x",
+              kind = 13, -- Variable
+              range = { start = { line = 2, character = 6 }, ["end"] = { line = 2, character = 15 } },
+              selectionRange = { start = { line = 2, character = 6 }, ["end"] = { line = 2, character = 7 } },
+              children = {},
+            },
+          }
+        end,
+      }
+      local restore = fake_lsp({ make_client(routes) })
+      finally(restore)
+
+      local out = resolve(refs.item_at, { bufnr = bufnr, position = { 2, 6 } })
       assert.equal("no callable found", out.err)
     end)
   end)
