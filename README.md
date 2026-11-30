@@ -7,9 +7,9 @@ tree.
 
 ## Status
 
-Working: callHierarchy resolution with references-based fallback, lazy expansion, re-root, direction toggle, cycle-safe
-rendering, jump-to-symbol. Unit tested with mocked LSP responses (58 specs). See [Development](#development) for how to
-run them.
+Working: callHierarchy resolution with references-based fallback, lazy expansion, merged root node carrying
+the focus item, re-root, direction toggle, cycle-safe rendering, jump-to-symbol (root included). Unit tested with
+mocked LSP responses (61 specs). See [Development](#development) for how to run them.
 
 ## Requirements
 
@@ -55,7 +55,9 @@ Put the cursor on or inside a function, then:
 :Neotree calltree
 ```
 
-The tree opens with the resolved callable as root and one level of callers (or callees) expanded.
+The tree opens with the resolved callable as a merged root node — "Callers of my_fn" (or "Callees of my_fn") — with
+one level of callers (or callees) directly beneath it. The root is a real node: `o` on it jumps to the focus's
+definition, and re-rooting on it is a no-op.
 
 | Key     | Action                                             |
 | ------- | -------------------------------------------------- |

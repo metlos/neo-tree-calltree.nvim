@@ -37,12 +37,15 @@ describe("tree", function()
   end)
 
   describe("make_root", function()
-    it("builds the root node wrapping the resolved callable", function()
+    it("builds the merged root carrying the focus callable", function()
       local root = tree.make_root(call_item("main", "file:///a.lua"), "callers")
       assert.equal("calltree_root", root.id)
       assert.equal("root", root.type)
-      assert.equal("main", root.children[1].name)
+      assert.equal("Callers of main", root.name)
+      assert.equal("main", root.extra.item.name)
+      assert.equal("file:///a.lua#0:0-0:4#main", root.extra.key)
       assert.equal("callers", root.extra.direction)
+      assert.same({}, root.children, "no intermediate focus child")
     end)
   end)
 
@@ -55,33 +58,32 @@ describe("tree", function()
   end)
 
   describe("append_children", function()
-    it("adds resolved children under a node id", function()
+    it("adds resolved children directly under the merged root", function()
       local root = tree.make_root(call_item("main", "file:///a.lua"), "callers")
       local items = {
         call_item("bar", "file:///b.lua"),
         call_item("baz", "file:///c.lua"),
       }
-      tree.append_children(root, "calltree_root.1", items)
-      local main = root.children[1]
-      assert.equal(2, #main.children)
-      assert.equal("bar", main.children[1].name)
-      assert.equal("baz", main.children[2].name)
+      tree.append_children(root, "calltree_root", items)
+      assert.equal(2, #root.children)
+      assert.equal("bar", root.children[1].name)
+      assert.equal("baz", root.children[2].name)
     end)
 
-    it("marks the parent as loaded", function()
+    it("marks the merged root as loaded", function()
       local root = tree.make_root(call_item("main", "file:///a.lua"), "callers")
-      tree.append_children(root, "calltree_root.1", {})
-      assert.is_truthy(root.children[1].extra.loaded)
+      tree.append_children(root, "calltree_root", {})
+      assert.is_truthy(root.extra.loaded)
     end)
   end)
 
   describe("find_node", function()
     it("finds a node by id anywhere in the tree", function()
       local root = tree.make_root(call_item("main", "file:///a.lua"), "callers")
-      tree.append_children(root, "calltree_root.1", { call_item("bar", "file:///b.lua") })
-      local bar = tree.find_node(root, "calltree_root.1.1")
+      tree.append_children(root, "calltree_root", { call_item("bar", "file:///b.lua") })
+      local bar = tree.find_node(root, "calltree_root.1")
       assert.equal("bar", bar.name)
-      assert.equal("main", tree.find_node(root, "calltree_root.1").name)
+      assert.equal("Callers of main", tree.find_node(root, "calltree_root").name)
     end)
 
     it("returns nil for unknown ids", function()
@@ -91,17 +93,17 @@ describe("tree", function()
   end)
 
   describe("path_keys", function()
-    it("collects the keys of the container and every node down to the target", function()
+    it("collects the keys of every node down to the target", function()
       local root = tree.make_root(call_item("main", "file:///a.lua"), "callers")
-      tree.append_children(root, "calltree_root.1", { call_item("bar", "file:///b.lua") })
-      local keys = tree.path_keys(root, "calltree_root.1.1")
-      assert.same({ "root", "file:///a.lua#0:0-0:4#main", "file:///b.lua#0:0-0:3#bar" }, keys)
+      tree.append_children(root, "calltree_root", { call_item("bar", "file:///b.lua") })
+      local keys = tree.path_keys(root, "calltree_root.1")
+      assert.same({ "file:///a.lua#0:0-0:4#main", "file:///b.lua#0:0-0:3#bar" }, keys)
     end)
 
-    it("returns the container key alone for the root callable", function()
+    it("returns the merged root's own key alone", function()
       local root = tree.make_root(call_item("main", "file:///a.lua"), "callers")
-      local keys = tree.path_keys(root, "calltree_root.1")
-      assert.same({ "root", "file:///a.lua#0:0-0:4#main" }, keys)
+      local keys = tree.path_keys(root, "calltree_root")
+      assert.same({ "file:///a.lua#0:0-0:4#main" }, keys)
     end)
   end)
 
@@ -109,24 +111,9 @@ describe("tree", function()
     it("marks a child whose key is on the ancestor path as a repeat", function()
       local main_item = call_item("main", "file:///a.lua")
       local root = tree.make_root(main_item, "callers")
-      tree.append_children(root, "calltree_root.1", { call_item("bar", "file:///b.lua") })
+      tree.append_children(root, "calltree_root", { call_item("bar", "file:///b.lua") })
 
       -- bar calls main: expanding bar yields main again, already on the path
-      local cycle_keys = {}
-      for _, key in ipairs(tree.path_keys(root, "calltree_root.1.1")) do
-        cycle_keys[key] = true
-      end
-      tree.append_children(root, "calltree_root.1.1", { main_item }, cycle_keys)
-
-      local repeat_node = tree.find_node(root, "calltree_root.1.1.1")
-      assert.is_truthy(repeat_node.extra.recursive, "marked recursive")
-      assert.matches("recursive", repeat_node.name)
-      assert.same({}, repeat_node.children, "non-expandable leaf")
-    end)
-
-    it("marks direct self-recursion", function()
-      local main_item = call_item("main", "file:///a.lua")
-      local root = tree.make_root(main_item, "callers")
       local cycle_keys = {}
       for _, key in ipairs(tree.path_keys(root, "calltree_root.1")) do
         cycle_keys[key] = true
@@ -134,17 +121,28 @@ describe("tree", function()
       tree.append_children(root, "calltree_root.1", { main_item }, cycle_keys)
 
       local repeat_node = tree.find_node(root, "calltree_root.1.1")
+      assert.is_truthy(repeat_node.extra.recursive, "marked recursive")
+      assert.matches("recursive", repeat_node.name)
+      assert.same({}, repeat_node.children, "non-expandable leaf")
+    end)
+
+    it("marks direct self-recursion under the merged root", function()
+      local main_item = call_item("main", "file:///a.lua")
+      local root = tree.make_root(main_item, "callers")
+      tree.append_children(root, "calltree_root", { main_item })
+
+      local repeat_node = tree.find_node(root, "calltree_root.1")
       assert.is_truthy(repeat_node.extra.recursive)
     end)
 
     it("leaves non-cycling children untouched", function()
       local root = tree.make_root(call_item("main", "file:///a.lua"), "callers")
-      tree.append_children(root, "calltree_root.1", { call_item("bar", "file:///b.lua") })
+      tree.append_children(root, "calltree_root", { call_item("bar", "file:///b.lua") })
 
       local cycle_keys = { ["file:///a.lua#0:0-0:4#main"] = true }
-      tree.append_children(root, "calltree_root.1.1", { call_item("baz", "file:///c.lua") }, cycle_keys)
+      tree.append_children(root, "calltree_root.1", { call_item("baz", "file:///c.lua") }, cycle_keys)
 
-      local baz = tree.find_node(root, "calltree_root.1.1.1")
+      local baz = tree.find_node(root, "calltree_root.1.1")
       assert.is_nil(baz.extra.recursive)
       assert.equal("baz", baz.name)
     end)

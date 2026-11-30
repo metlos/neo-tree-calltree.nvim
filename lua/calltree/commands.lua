@@ -74,18 +74,16 @@ local function render_focus(state, callback)
   end
   local direction = get_direction(state)
   local root = tree.make_root(root_item, direction)
-  local root_node = root.children[1]
   local resolver = get_resolver(state)
   resolver.children({
     direction = direction,
-    item = root_node.extra.item,
+    item = root_item,
   }, function(children_err, items)
     if not children_err and items then
-      local cycle_keys = { [root_node.extra.key] = true }
-      tree.append_children(root, root_node.id, items, cycle_keys)
+      tree.append_children(root, root.id, items)
     end
-    -- Expand the container and the focus so root + children are visible.
-    state.default_expanded_nodes = { root.id, root_node.id }
+    -- Expand the merged root so its callers/callees are visible.
+    state.default_expanded_nodes = { root.id }
     renderer.show_nodes({ root }, state)
     if callback then
       callback()
@@ -191,12 +189,13 @@ end
 
 ---Open the node's symbol at its selection range in the originating window.
 ---Cross-file: the item's own uri is opened (the tree spans files, unlike
----document_symbols whose symbols share one buffer).
+---document_symbols whose symbols share one buffer). The merged root jumps to
+---the focus's definition; the item-less error root is a no-op.
 ---@param state neotree.State
 ---@param node NuiTree.Node? defaults to the node under the cursor
 M.jump_to_symbol = function(state, node)
   node = node or state.tree:get_node()
-  if node.type == "root" then
+  if not node.extra.item then
     return
   end
   local item = node.extra.item

@@ -75,8 +75,7 @@ describe("calltree source navigate", function()
     local root = shown.nodes[1]
     assert.equal("root", root.type)
     assert.equal("Callers of main", root.name)
-    assert.equal("main", root.children[1].name)
-    assert.equal("bar", root.children[1].children[1].name)
+    assert.equal("bar", root.children[1].name)
     assert.is_truthy(done, "navigate callback invoked")
   end)
 

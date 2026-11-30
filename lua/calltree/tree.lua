@@ -86,21 +86,19 @@ M.make_node = function(id, item)
   return node
 end
 
----Build the tree root: a container node whose single child is the resolved callable.
----The container carries the direction so commands can flip it.
+---Build the tree root: a single merged node that is both the tree's root
+---and the focus callable, named "<direction label> <name>". Carrying the
+---focus in the root makes the root jumpable and re-root-proof; its children
+---are the focus's callers/callees.
 ---@param item ct.Item the resolved root callable
 ---@param direction ct.Direction
 ---@return ct.Node
 M.make_root = function(item, direction)
-  local child = M.make_node("calltree_root.1", item)
-  return {
-    id = "calltree_root",
-    name = M.direction_label(direction) .. " " .. item.name,
-    type = "root",
-    path = item.uri,
-    children = { child },
-    extra = { kind = kinds.get_kind(0), key = "root", direction = direction },
-  }
+  local root = M.make_node("calltree_root", item)
+  root.name = M.direction_label(direction) .. " " .. item.name
+  root.type = "root"
+  root.extra.direction = direction
+  return root
 end
 
 ---Direction display label used in the root node's name.
@@ -116,6 +114,8 @@ M.direction_label = function(direction)
 end
 
 ---Append resolved children under the node with the given id, in place.
+---Cycle keys default to the ancestor path down to the parent, so children
+---that repeat any ancestor (the merged root included) are marked.
 ---@param root ct.Node the tree root from make_root
 ---@param parent_id string id of the node receiving children
 ---@param children ct.Item[] resolved callHierarchy items
@@ -125,6 +125,12 @@ M.append_children = function(root, parent_id, children, cycle_keys)
   local parent = M.find_node(root, parent_id)
   if not parent then
     return {}
+  end
+  if not cycle_keys then
+    cycle_keys = {}
+    for _, key in ipairs(M.path_keys(root, parent_id) or {}) do
+      cycle_keys[key] = true
+    end
   end
   parent.extra.loaded = true
   parent.children = parent.children or {}
@@ -172,8 +178,8 @@ M.find_node = function(root, id)
   return nil
 end
 
----Keys of the container root and every node on the path down to the node
----with the given id — the ancestor set for cycle marking.
+---Keys of every node on the path down to the node with the given id —
+---the ancestor set for cycle marking (the merged root's key is included).
 ---@param root ct.Node
 ---@param id string
 ---@return string[]

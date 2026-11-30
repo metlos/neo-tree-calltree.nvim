@@ -50,9 +50,7 @@ describe(":Neotree calltree end to end", function()
     local nodes = state.tree:get_nodes()
     assert.equal("calltree_root", nodes[1].id)
     assert.equal("Callers of main", nodes[1].name)
-    local main = state.tree:get_node("calltree_root.1")
-    assert.is_truthy(main, "root callable rendered")
-    assert.equal(1, #state.tree:get_nodes("calltree_root.1"), "one caller rendered")
+    assert.equal(1, #state.tree:get_nodes("calltree_root"), "one caller rendered directly under the merged root")
 
     -- clean up so other specs see a pristine window layout
     local ok, err = pcall(function()
