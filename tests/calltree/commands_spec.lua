@@ -12,6 +12,11 @@ vim.cmd.source("/srcs/neo-tree.nvim/plugin/neo-tree.lua")
 
 local TARGET = "/tmp/calltree_cmd_target.lua"
 local BAR_FILE = "/tmp/calltree_cmd_b.lua"
+local C_FILE = "/tmp/calltree_cmd_c.lua"
+
+local function cr(l, c1, c2)
+  return { start = { line = l, character = c1 }, ["end"] = { line = l, character = c2 } }
+end
 
 local function item(name, uri, line)
   line = line or 0
@@ -39,23 +44,38 @@ local function bar_item()
 end
 
 local function fresh_resolver()
+  local qux = item("qux", "file://" .. C_FILE, 1)
+  qux.call_range = cr(2, 0, 3)
+  local corge = item("corge", "file://" .. C_FILE, 9)
+  corge.call_range = cr(0, 15, 20)
+  local baz = item("baz", "file://" .. C_FILE, 3)
+  baz.call_range = cr(4, 1, 4)
   return mock.new({
     root = main_item(),
     edges = {
       ["file://" .. TARGET .. "#0:0-0:4#main"] = {
-        callers = { bar_item(), item("qux", "file:///tmp/calltree_cmd_c.lua", 1) },
-        callees = { item("corge", "file:///tmp/calltree_cmd_c.lua", 9) },
+        callers = { bar_item(), qux },
+        callees = { corge },
       },
       ["file://" .. BAR_FILE .. "#5:0-5:3#bar"] = {
-        callers = { main_item(), item("baz", "file:///tmp/calltree_cmd_c.lua", 3) },
+        callers = { main_item(), baz },
         callees = {},
       },
-      ["file:///tmp/calltree_cmd_c.lua#1:0-1:3#qux"] = {
+      ["file://" .. C_FILE .. "#1:0-1:3#qux"] = {
         callers = {},
         callees = {},
       },
     },
   })
+end
+
+local function preview_winid()
+  for _, w in ipairs(vim.api.nvim_list_wins()) do
+    if vim.w[w].neo_tree_preview == 1 then
+      return w
+    end
+  end
+  return nil
 end
 
 local function wait_for(predicate)
@@ -84,6 +104,7 @@ describe("calltree commands", function()
       "local function bar()",
       "end",
     }, BAR_FILE)
+    vim.fn.writefile({ "c line0", "c line1", "c line2", "c line3", "c line4" }, C_FILE)
   end)
 
   before_each(function()
@@ -94,6 +115,7 @@ describe("calltree commands", function()
 
   after_each(function()
     pcall(vim.cmd, "Neotree close")
+    require("neo-tree.sources.common.preview").hide()
   end)
 
   it("expands a node lazily through the resolver", function()
@@ -215,7 +237,7 @@ describe("calltree commands", function()
     assert.equal("callees", state.extra.direction)
   end)
 
-  it("jumps to the symbol's selection range in the lsp window", function()
+  it("jumps to the definition when the edge has no call site", function()
     local state = open_calltree()
     wait_for(function()
       return state.tree:get_node("calltree_root.1") ~= nil
@@ -228,6 +250,98 @@ describe("calltree commands", function()
     local buf_name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(state.lsp_winid))
     assert.equal(BAR_FILE, buf_name)
     assert.same({ 6, 2 }, vim.api.nvim_win_get_cursor(state.lsp_winid))
+  end)
+
+  it("jumps to the call site for a caller node", function()
+    local state = open_calltree()
+    wait_for(function()
+      return state.tree:get_node("calltree_root.2") ~= nil
+    end)
+
+    local qux = state.tree:get_node("calltree_root.2")
+    state.commands.jump_to_symbol(state, qux)
+
+    assert.equal(state.lsp_winid, vim.api.nvim_get_current_win())
+    local buf_name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(state.lsp_winid))
+    assert.equal(C_FILE, buf_name)
+    assert.same({ 3, 0 }, vim.api.nvim_win_get_cursor(state.lsp_winid))
+  end)
+
+  it("jumps to the call site in the parent's file for a callee node", function()
+    local state = open_calltree()
+    wait_for(function()
+      return state.tree:get_node("calltree_root.1") ~= nil
+    end)
+    state.commands.toggle_direction(state)
+    wait_for(function()
+      return state.tree:get_node("calltree_root.1") ~= nil and state.tree:get_node("calltree_root.1").name == "corge"
+    end)
+
+    state.commands.jump_to_symbol(state, state.tree:get_node("calltree_root.1"))
+
+    local buf_name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(state.lsp_winid))
+    assert.equal(TARGET, buf_name)
+    assert.same({ 1, 15 }, vim.api.nvim_win_get_cursor(state.lsp_winid))
+  end)
+
+  it("jumps to the call site of a lazily fetched child", function()
+    local state = open_calltree()
+    wait_for(function()
+      return state.tree:get_node("calltree_root.1") ~= nil
+    end)
+
+    state.commands.expand_node(state, state.tree:get_node("calltree_root.1"))
+    wait_for(function()
+      return state.tree:get_node("calltree_root.1.2") ~= nil
+    end)
+
+    state.commands.jump_to_symbol(state, state.tree:get_node("calltree_root.1.2"))
+
+    local buf_name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(state.lsp_winid))
+    assert.equal(C_FILE, buf_name)
+    assert.same({ 5, 1 }, vim.api.nvim_win_get_cursor(state.lsp_winid))
+  end)
+
+  it("previews the jump target in a floating window", function()
+    local state = open_calltree()
+    wait_for(function()
+      return state.tree:get_node("calltree_root.2") ~= nil
+    end)
+    local _, linenr = state.tree:get_node("calltree_root.2")
+    vim.api.nvim_win_set_cursor(state.winid, { linenr, 0 })
+
+    state.resolved_mappings["p"].handler()
+    wait_for(function()
+      return preview_winid() ~= nil
+    end)
+
+    local win = preview_winid()
+    local buf = vim.api.nvim_win_get_buf(win)
+    assert.same(
+      { "c line0", "c line1", "c line2", "c line3", "c line4" },
+      vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+    )
+    assert.same({ 3, 0 }, vim.api.nvim_win_get_cursor(win))
+  end)
+
+  it("toggles the preview closed on a second press", function()
+    local state = open_calltree()
+    wait_for(function()
+      return state.tree:get_node("calltree_root.2") ~= nil
+    end)
+    local _, linenr = state.tree:get_node("calltree_root.2")
+    vim.api.nvim_win_set_cursor(state.winid, { linenr, 0 })
+
+    state.resolved_mappings["p"].handler()
+    wait_for(function()
+      return preview_winid() ~= nil
+    end)
+    local win = preview_winid()
+
+    state.resolved_mappings["p"].handler()
+    wait_for(function()
+      return not vim.api.nvim_win_is_valid(win)
+    end)
   end)
 
   it("jumps to the focus definition from the merged root", function()

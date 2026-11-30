@@ -1,5 +1,6 @@
 ---Build and manipulate the calltree's neo-tree node tree from LSP callHierarchy items.
----Pure data manipulation: no vim API, no windows — unit-testable headless.
+---Pure data manipulation: no vim API beyond pure uri conversion, no windows —
+---unit-testable headless.
 local kinds = require("calltree.kinds")
 
 local M = {}
@@ -15,13 +16,18 @@ local M = {}
 ---@field selectionRange lsp.Range?
 ---@field detail string?
 
+---@class ct.Edge where a node points: uri + range of its jump/preview target
+---@field uri string
+---@field range ct.LocRange
+
 ---@class ct.NodeExtra
 ---@field kind neotree.LspKindDisplay
 ---@field key ct.Key identity of the callable (uri + range + name)
----@field position ct.Loc start of the symbol's definition range
----@field end_position ct.Loc end of the symbol's definition range
----@field selection_range ct.LocRange range of the symbol's name (jump target)
----@field call_range ct.LocRange? range of the call site this node's edge points at (jump target fallback)
+---@field position ct.Loc start of the node's jump target (preview reads this)
+---@field end_position ct.Loc end of the node's jump target (preview reads this)
+---@field selection_range ct.LocRange range of the symbol's name
+---@field edge ct.Edge? where this node points: the call site of the edge above
+---when the resolver reported one, else the definition (root: the definition)
 ---@field item ct.Item the underlying callHierarchy item
 ---@field direction ct.Direction? direction of the tree (root node only)
 ---@field loaded boolean? whether the node's children were fetched already
@@ -68,7 +74,7 @@ M.make_node = function(id, item)
     id = id,
     name = item.name,
     type = "symbol",
-    path = item.uri,
+    path = vim.uri_to_fname(item.uri),
     children = {},
     extra = {
       kind = kinds.get_kind(item.kind),
@@ -84,10 +90,23 @@ M.make_node = function(id, item)
   else
     node.extra.selection_range = range_of(r)
   end
-  if item.call_range then
-    node.extra.call_range = range_of(item.call_range)
-  end
   return node
+end
+
+---Where the edge above a child points: the call site the resolver reported,
+---else the child's own definition. A caller's call site lies in the child's
+---own file (where the caller invokes the parent); a callee's call site lies
+---in the parent's file (where the parent invokes the callee).
+---@param parent_item ct.Item the parent of the edge
+---@param direction ct.Direction
+---@param item ct.Item the child item
+---@return ct.Edge
+M.edge_target = function(parent_item, direction, item)
+  if item.call_range then
+    local uri = direction == "callees" and parent_item.uri or item.uri
+    return { uri = uri, range = range_of(item.call_range) }
+  end
+  return { uri = item.uri, range = M.make_node("x", item).extra.selection_range }
 end
 
 ---Build the tree root: a single merged node that is both the tree's root
@@ -102,6 +121,7 @@ M.make_root = function(item, direction)
   root.name = M.direction_label(direction) .. " " .. item.name
   root.type = "root"
   root.extra.direction = direction
+  root.extra.edge = { uri = item.uri, range = root.extra.selection_range }
   return root
 end
 
@@ -140,7 +160,8 @@ M.append_children = function(root, parent_id, children, cycle_keys)
   parent.children = parent.children or {}
   local appended = {}
   for i, item in ipairs(children or {}) do
-    local node = M.make_child_node(parent_id, i, item, cycle_keys)
+    local edge = M.edge_target(parent.extra.item, root.extra.direction, item)
+    local node = M.make_child_node(parent_id, i, item, cycle_keys, edge)
     table.insert(parent.children, node)
     table.insert(appended, node)
   end
@@ -149,13 +170,22 @@ end
 
 ---Build one resolved child node; a child whose key is in `cycle_keys`
 ---(ancestor-path keys) is rendered as a non-expandable repeat marker.
+---The child's position/path point at its edge (call site or definition) so
+---jump and preview share one target.
 ---@param parent_id string id of the node receiving the child
 ---@param index integer position among the resolved children
 ---@param item ct.Item resolved callHierarchy item
 ---@param cycle_keys table<string, boolean>? ancestor-path keys
+---@param edge ct.Edge? where the child points (from edge_target)
 ---@return ct.Node
-M.make_child_node = function(parent_id, index, item, cycle_keys)
+M.make_child_node = function(parent_id, index, item, cycle_keys, edge)
   local node = M.make_node(parent_id .. "." .. index, item)
+  if edge then
+    node.extra.edge = edge
+    node.extra.position = edge.range.start
+    node.extra.end_position = edge.range["end"]
+    node.path = vim.uri_to_fname(edge.uri)
+  end
   if cycle_keys and cycle_keys[M.item_key(item)] then
     node.name = item.name .. " ↻ recursive"
     node.children = {}

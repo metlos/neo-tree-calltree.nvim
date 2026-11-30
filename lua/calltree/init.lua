@@ -67,6 +67,10 @@ M.default_config = {
       ["<tab>"] = "expand_node",
       ["r"] = "re_root",
       ["d"] = "toggle_direction",
+      ["p"] = {
+        "toggle_preview",
+        config = { use_float = true },
+      },
     },
   },
 }

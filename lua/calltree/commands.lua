@@ -161,7 +161,8 @@ M.expand_node = function(state, node)
     local cycle_keys = ancestor_keys(state, node)
     local children = {}
     for i, child_item in ipairs(fetched) do
-      table.insert(children, tree.make_child_node(node.id, i, child_item, cycle_keys))
+      local edge = tree.edge_target(item, direction, child_item)
+      table.insert(children, tree.make_child_node(node.id, i, child_item, cycle_keys, edge))
     end
     renderer.show_nodes(children, state, node.id)
   end)
@@ -187,26 +188,26 @@ M.toggle_direction = function(state)
   render_focus(state)
 end
 
----Open the node's symbol at its selection range in the originating window.
----Cross-file: the item's own uri is opened (the tree spans files, unlike
----document_symbols whose symbols share one buffer). The merged root jumps to
----the focus's definition; the item-less error root is a no-op.
+---Jump to the node's edge target in the originating window: the call site
+---of the edge above the node when the resolver reported one, else the
+---symbol's definition. The merged root jumps to the focus's definition; the
+---item-less error root is a no-op. Cross-file: the target uri is opened (the
+---tree spans files, unlike document_symbols whose symbols share one buffer).
 ---@param state neotree.State
 ---@param node NuiTree.Node? defaults to the node under the cursor
 M.jump_to_symbol = function(state, node)
   node = node or state.tree:get_node()
-  if not node.extra.item then
+  local edge = node.extra and node.extra.edge
+  if not edge then
     return
   end
-  local item = node.extra.item
-  local bufnr = vim.uri_to_bufnr(item.uri)
+  local bufnr = vim.uri_to_bufnr(edge.uri)
   if not vim.api.nvim_buf_is_loaded(bufnr) then
     vim.fn.bufload(bufnr)
   end
   vim.api.nvim_set_current_win(state.lsp_winid)
   vim.api.nvim_set_current_buf(bufnr)
-  local sel = item.selectionRange or item.range
-  vim.api.nvim_win_set_cursor(state.lsp_winid, { sel.start.line + 1, sel.start.character })
+  vim.api.nvim_win_set_cursor(state.lsp_winid, { edge.range.start[1] + 1, edge.range.start[2] })
 end
 
 M.navigate = navigate_to_position

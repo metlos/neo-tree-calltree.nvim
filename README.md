@@ -8,8 +8,8 @@ tree.
 ## Status
 
 Working: callHierarchy resolution with references-based fallback, lazy expansion, merged root node carrying the focus
-item, re-root, direction toggle, cycle-safe rendering, jump-to-symbol (root included), call-site ranges on edges. Unit
-tested with mocked LSP responses (68 specs). See [Development](#development) for how to run them.
+item, re-root, direction toggle, cycle-safe rendering, jump-to-symbol at the call site (root included), floating preview.
+Unit tested with mocked LSP responses (77 specs). See [Development](#development) for how to run them.
 
 ## Requirements
 
@@ -59,13 +59,19 @@ The tree opens with the resolved callable as a merged root node — "Callers of 
 level of callers (or callees) directly beneath it. The root is a real node: `o` on it jumps to the focus's definition,
 and re-rooting on it is a no-op.
 
-| Key     | Action                                             |
-| ------- | -------------------------------------------------- |
-| `<tab>` | expand a node (lazily fetches its callers/callees) |
-| `<cr>`  | jump to the symbol's definition                    |
-| `o`     | jump to the symbol's definition                    |
-| `r`     | re-root the tree on node under cursor              |
-| `d`     | toggle callers↔callees direction                   |
+| Key     | Action                                                                |
+| ------- | --------------------------------------------------------------------- |
+| `<tab>` | expand a node (lazily fetches its callers/callees)                    |
+| `<cr>`  | jump to the call site of the edge above (definition as fallback)      |
+| `o`     | jump to the call site of the edge above (definition as fallback)      |
+| `p`     | toggle a floating preview of the jump target                          |
+| `r`     | re-root the tree on node under cursor                                  |
+| `d`     | toggle callers↔callees direction                                       |
+
+`o`/`<cr>` land where the edge above the node is used: in callers mode, at the caller's invocation of the focus; in
+callees mode, at the parent's invocation of the callee. When the resolver reported no call-site range, the jump falls
+back to the symbol's definition (`selectionRange`). `p` previews the same target in a floating window and follows the
+tree cursor; press again to close.
 
 Recursive calls render as `name ↻ recursive` and are not expandable. When the call hierarchy is cyclic, an ancestor
 appearing as its own descendant is marked instead of fetched again.
