@@ -44,4 +44,21 @@ M.name = function(config, node, state)
   }
 end
 
+---@param config neotree.Component
+---@param node NuiTree.Node
+---@param state neotree.State
+---@return neotree.Render.Node|neotree.Render.Node[]
+M.location = function(config, node, state)
+  local edge = node.extra and node.extra.edge
+  if not edge then
+    return {}
+  end
+  -- path relative to cwd (falls back to ~ or absolute), like :fnamemodify :.
+  local path = vim.fn.fnamemodify(vim.uri_to_fname(edge.uri), ":~:.")
+  return {
+    text = string.format(" %s:%d", path, edge.range.start[1] + 1),
+    highlight = config.highlight or highlights.FILE_STATS,
+  }
+end
+
 return vim.tbl_deep_extend("force", common, M)

@@ -59,6 +59,7 @@ M.default_config = {
         "container",
         content = {
           { "name", zindex = 10 },
+          { "location", zindex = 10, align = "right" },
         },
       },
     },

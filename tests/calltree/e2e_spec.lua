@@ -57,6 +57,8 @@ describe(":Neotree calltree end to end", function()
       local lines = vim.api.nvim_buf_get_lines(state.bufnr, 0, -1, false)
       local joined = table.concat(lines, "\n")
       assert.truthy(joined:find("main", 1, true), "root callable name in buffer: " .. joined)
+      -- the caller's location column: path relative to cwd plus 1-based line
+      assert.truthy(joined:find("b%.lua:1", 1), "caller location column in buffer: " .. joined)
     end)
     vim.cmd("Neotree close")
     assert.is_truthy(ok, err)

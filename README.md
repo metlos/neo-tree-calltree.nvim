@@ -80,6 +80,9 @@ mode, at the parent's invocation of the callee. When the resolver reported no ca
 the symbol's definition (`selectionRange`). `p` previews the same target in a floating window and follows the tree
 cursor; press again to close.
 
+Each symbol line carries a right-aligned location column — the jump target's path relative to the current working
+directory plus its 1-based line number (`b.lua:12`); the same target `o`/`p` act on.
+
 Recursive calls render as `name ↻ recursive` and are not expandable. When the call hierarchy is cyclic, an ancestor
 appearing as its own descendant is marked instead of fetched again.
 
