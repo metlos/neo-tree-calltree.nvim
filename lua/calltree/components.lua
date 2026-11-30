@@ -3,6 +3,7 @@
 
 local highlights = require("neo-tree.ui.highlights")
 local common = require("neo-tree.sources.common.components")
+local syntax = require("calltree.syntax")
 
 ---@type table<string, neotree.Renderer>
 local M = {}
@@ -40,8 +41,31 @@ end
 M.name = function(config, node, state)
   return {
     text = node.name,
-    highlight = node.extra and node.extra.kind.hl or highlights.FILE_NAME,
+    highlight = node.extra and node.extra.hl or M.name_highlight(node),
   }
+end
+
+---Highlight group for a symbol's name: the group it gets in its source
+---file when treesitter can resolve it there, else the kind highlight. The
+---root's composite label ("Callers of my_fn") keeps its own group — source
+---highlighting would color the direction prefix too. The result is memoized
+---on the node: neo-tree pre-renders each node, so the lookup runs once.
+---@param node NuiTree.Node
+---@return string
+M.name_highlight = function(node)
+  local extra = node.extra
+  if not extra then
+    return highlights.FILE_NAME
+  end
+  if node.type == "root" or extra.hl then
+    return extra.hl or extra.kind.hl
+  end
+  local selection = extra.selection_range or (extra.item and extra.item.selectionRange)
+  local uri = extra.item and extra.item.uri
+  if selection and uri then
+    extra.hl = syntax.hl_at(uri, selection.start)
+  end
+  return extra.hl or extra.kind.hl or highlights.FILE_NAME
 end
 
 ---@param config neotree.Component

@@ -81,7 +81,9 @@ the symbol's definition (`selectionRange`). `p` previews the same target in a fl
 cursor; press again to close.
 
 Each symbol line carries a right-aligned location column — the jump target's path relative to the current working
-directory plus its 1-based line number (`b.lua:12`); the same target `o`/`p` act on.
+directory plus its 1-based line number (`b.lua:12`); the same target `o`/`p` act on. Symbol names render with the same
+syntax highlighting they get in their source file (treesitter, resolved from the symbol's definition; falls back to the
+symbol-kind highlight when the file has no treesitter support).
 
 Recursive calls render as `name ↻ recursive` and are not expandable. When the call hierarchy is cyclic, an ancestor
 appearing as its own descendant is marked instead of fetched again.
