@@ -63,11 +63,13 @@ local function collapse_expansion(state)
   end
 end
 
----Render the current focus item and one level of children under it.
----Rebuilds the whole tree from state.extra.root_item, preserving nothing —
----expansion state resets, which is what re-root and toggle want.
+---Render the merged root with a "…" placeholder child while the root's own
+---children resolve through the resolver; the fetched children (or nothing,
+---on error) replace the placeholder. Expansion state resets, which is what
+---re-root and toggle want. Used by first open, re-root, direction toggle
+---and refresh — every path whose root children resolve async.
 ---@param state neotree.State
----@param callback function? invoked after the tree is rendered
+---@param callback function? invoked after the real children are rendered
 local function render_focus(state, callback)
   local root_item = state.extra.root_item
   if not root_item then
@@ -90,27 +92,55 @@ local function render_focus(state, callback)
   local root = tree.make_root(root_item, direction)
   local resolver = get_resolver(state)
   collapse_expansion(state)
+  -- Expand the merged root so its callers/callees are visible; the
+  -- placeholder below keeps the expander from flashing in empty.
+  state.default_expanded_nodes = { root.id }
+  renderer.show_nodes({ root }, state)
+  renderer.show_nodes({ tree.make_placeholder(root.id, root_item) }, state, root.id)
+  -- neo-tree wraps items in fresh NuiTree.Node objects; the wrapped node is
+  -- the one whose _tree link the staleness check below can trust
+  local live_root = state.tree and state.tree:get_node(root.id) or root
+
   resolver.children({
     direction = direction,
     item = root_item,
   }, function(children_err, items)
-    if not children_err and items then
-      tree.append_children(root, root.id, items)
+    -- render_focus may have run again (re-root/toggle/refresh) while the
+    -- fetch was in flight; only the node-to-tree identity check survives
+    -- id reuse.
+    if live_root._tree ~= state.tree then
+      return
     end
-    -- Expand the merged root so its callers/callees are visible.
-    state.default_expanded_nodes = { root.id }
-    renderer.show_nodes({ root }, state)
+    local children = {}
+    for i, child_item in ipairs(not children_err and items or {}) do
+      local edge = tree.edge_target(root_item, direction, child_item)
+      table.insert(children, tree.make_child_node(root.id, i, child_item, { [root.extra.key] = true }, edge))
+    end
+    renderer.show_nodes(children, state, root.id)
     if callback then
       callback()
     end
   end)
 end
 
----Resolve and render the focus for a buffer position.
+---Resolve and render the focus for a buffer position: a "…" root appears
+---immediately and is replaced by the focus's tree (or the error root) once
+---the resolver answers.
 ---@param state neotree.State
 ---@param position ct.Loc
 ---@param callback function? invoked after the tree is rendered
 local function navigate_to_position(state, position, callback)
+  local placeholder = tree.make_node("calltree_root", {
+    name = "…",
+    uri = "file://" .. (state.path or ""),
+    range = { start = { line = 0, character = 0 }, ["end"] = { line = 0, character = 0 } },
+  })
+  -- root type so toggle/re-root/expand are no-ops on it: its item is a stub
+  placeholder.type = "root"
+  placeholder.children = nil
+  state.default_expanded_nodes = nil
+  renderer.show_nodes({ placeholder }, state)
+
   get_resolver(state).item_at({
     bufnr = state.lsp_bufnr,
     position = position,
@@ -154,14 +184,7 @@ M.expand_node = function(state, node)
   local resolver = get_resolver(state)
   local direction = get_direction(state)
   local item = node.extra.item
-  local placeholder = tree.make_node(node.id .. ".loading", {
-    name = "…",
-    uri = item.uri,
-    range = item.range,
-  })
-  placeholder.type = "symbol"
-  placeholder.name = "…"
-  renderer.show_nodes({ placeholder }, state, node.id)
+  renderer.show_nodes({ tree.make_placeholder(node.id, item) }, state, node.id)
 
   resolver.children({ direction = direction, item = item }, function(children_err, items)
     -- The tree may have been re-rooted, refreshed or closed while the fetch

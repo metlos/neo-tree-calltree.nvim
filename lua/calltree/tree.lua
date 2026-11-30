@@ -93,6 +93,22 @@ M.make_node = function(id, item)
   return node
 end
 
+---Build the "…" placeholder shown under a node while its children resolve.
+---Marked loaded so a toggle on it is a no-op instead of a bogus refetch of
+---the parent item.
+---@param parent_id string id of the node whose children are loading
+---@param item ct.Item the parent's item, giving the placeholder a position
+---@return ct.Node
+M.make_placeholder = function(parent_id, item)
+  local node = M.make_node(parent_id .. ".loading", {
+    name = "…",
+    uri = item.uri,
+    range = item.range,
+  })
+  node.extra.loaded = true
+  return node
+end
+
 ---Where the edge above a child points: the call site the resolver reported,
 ---else the child's own definition. A caller's call site lies in the child's
 ---own file (where the caller invokes the parent); a callee's call site lies
