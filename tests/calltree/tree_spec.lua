@@ -17,6 +17,10 @@ local function call_item(name, uri, line)
   }
 end
 
+local function call_range(line)
+  return { start = { line = line, character = 1 }, ["end"] = { line = line, character = 4 } }
+end
+
 describe("tree", function()
   describe("make_node", function()
     it("builds a neo-tree node from a callHierarchy item", function()
@@ -68,6 +72,20 @@ describe("tree", function()
       assert.equal(2, #root.children)
       assert.equal("bar", root.children[1].name)
       assert.equal("baz", root.children[2].name)
+    end)
+
+    it("stores the item's call-site range on the child node", function()
+      local root = tree.make_root(call_item("main", "file:///a.lua"), "callers")
+      local bar = call_item("bar", "file:///b.lua")
+      bar.call_range = call_range(6)
+      tree.append_children(root, "calltree_root", { bar })
+      assert.same({ start = { 6, 1 }, ["end"] = { 6, 4 } }, root.children[1].extra.call_range)
+    end)
+
+    it("omits the node call_range when the item carries none", function()
+      local root = tree.make_root(call_item("main", "file:///a.lua"), "callers")
+      tree.append_children(root, "calltree_root", { call_item("bar", "file:///b.lua") })
+      assert.is_nil(root.children[1].extra.call_range)
     end)
 
     it("marks the merged root as loaded", function()

@@ -4,6 +4,10 @@
 
 local ch = require("calltree.resolvers.callhierarchy")
 
+local function rng(line)
+  return { start = { line = line, character = 1 }, ["end"] = { line = line, character = 4 } }
+end
+
 local function item(name, uri, line)
   line = line or 0
   return {
@@ -180,6 +184,73 @@ describe("callhierarchy resolver", function()
           return i.name
         end, out.result)
       )
+    end)
+
+    it("carries the first fromRange of an incoming call as the call site", function()
+      local client = make_client()
+      client.next_response = function(method, _, handler)
+        if method == "callHierarchy/incomingCalls" then
+          handler(nil, {
+            { from = item("bar", "file:///b.lua"), fromRanges = { rng(2), rng(4) } },
+          })
+        end
+      end
+      local restore = fake_lsp({ client })
+      finally(restore)
+
+      local out = resolve(ch.children, { direction = "callers", item = item("foo", "file:///a.lua") })
+      assert.same(rng(2), out.result[1].call_range)
+    end)
+
+    it("carries the first fromRange of an outgoing call as the call site", function()
+      local client = make_client()
+      client.next_response = function(method, _, handler)
+        if method == "callHierarchy/outgoingCalls" then
+          handler(nil, {
+            { to = item("baz", "file:///c.lua"), fromRanges = { rng(3) } },
+          })
+        end
+      end
+      local restore = fake_lsp({ client })
+      finally(restore)
+
+      local out = resolve(ch.children, { direction = "callees", item = item("foo", "file:///a.lua") })
+      assert.same(rng(3), out.result[1].call_range)
+    end)
+
+    it("leaves call_range unset when the server sends no fromRanges", function()
+      local client = make_client()
+      client.next_response = function(method, _, handler)
+        if method == "callHierarchy/incomingCalls" then
+          handler(nil, { { from = item("bar", "file:///b.lua"), fromRanges = {} } })
+        end
+      end
+      local restore = fake_lsp({ client })
+      finally(restore)
+
+      local out = resolve(ch.children, { direction = "callers", item = item("foo", "file:///a.lua") })
+      assert.is_nil(out.result[1].call_range)
+    end)
+
+    it("prefers the first non-empty fromRange across clients for the same edge", function()
+      local c1 = make_client()
+      c1.next_response = function(method, _, handler)
+        if method == "callHierarchy/incomingCalls" then
+          handler(nil, { { from = item("bar", "file:///b.lua"), fromRanges = {} } })
+        end
+      end
+      local c2 = make_client({ id = 2, name = "fake-ls-2" })
+      c2.next_response = function(method, _, handler)
+        if method == "callHierarchy/incomingCalls" then
+          handler(nil, { { from = item("bar", "file:///b.lua"), fromRanges = { rng(7) } } })
+        end
+      end
+      local restore = fake_lsp({ c1, c2 })
+      finally(restore)
+
+      local out = resolve(ch.children, { direction = "callers", item = item("foo", "file:///a.lua") })
+      assert.equal(1, #out.result)
+      assert.same(rng(7), out.result[1].call_range)
     end)
 
     it("requests outgoing calls for callees direction", function()

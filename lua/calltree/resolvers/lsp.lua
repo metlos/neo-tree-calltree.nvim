@@ -76,16 +76,22 @@ function M.merge_requests(starts, merge, callback)
 end
 
 ---Deduplicate callHierarchy-shaped items by stable key (uri + range + name).
+---When duplicates of one key disagree on the call site, the first item
+---carrying a call_range wins (multi-client merge: a client that reports
+---no fromRanges does not clobber one that does).
 ---@param items lsp.CallHierarchyItem[]
 ---@return lsp.CallHierarchyItem[]
 function M.dedupe_items(items)
   local tree = require("calltree.tree")
-  local seen, unique = {}, {}
+  local slot_of, unique = {}, {}
   for _, item in ipairs(items) do
     local key = tree.item_key(item)
-    if not seen[key] then
-      seen[key] = true
+    local slot = slot_of[key]
+    if not slot then
+      slot_of[key] = #unique + 1
       table.insert(unique, item)
+    elseif not unique[slot].call_range and item.call_range then
+      unique[slot] = item
     end
   end
   return unique

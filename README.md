@@ -7,9 +7,9 @@ tree.
 
 ## Status
 
-Working: callHierarchy resolution with references-based fallback, lazy expansion, merged root node carrying
-the focus item, re-root, direction toggle, cycle-safe rendering, jump-to-symbol (root included). Unit tested with
-mocked LSP responses (61 specs). See [Development](#development) for how to run them.
+Working: callHierarchy resolution with references-based fallback, lazy expansion, merged root node carrying the focus
+item, re-root, direction toggle, cycle-safe rendering, jump-to-symbol (root included), call-site ranges on edges. Unit
+tested with mocked LSP responses (68 specs). See [Development](#development) for how to run them.
 
 ## Requirements
 
@@ -55,9 +55,9 @@ Put the cursor on or inside a function, then:
 :Neotree calltree
 ```
 
-The tree opens with the resolved callable as a merged root node — "Callers of my_fn" (or "Callees of my_fn") — with
-one level of callers (or callees) directly beneath it. The root is a real node: `o` on it jumps to the focus's
-definition, and re-rooting on it is a no-op.
+The tree opens with the resolved callable as a merged root node — "Callers of my_fn" (or "Callees of my_fn") — with one
+level of callers (or callees) directly beneath it. The root is a real node: `o` on it jumps to the focus's definition,
+and re-rooting on it is a no-op.
 
 | Key     | Action                                             |
 | ------- | -------------------------------------------------- |
@@ -73,8 +73,9 @@ appearing as its own descendant is marked instead of fetched again.
 ### Resolvers
 
 Resolution goes through a resolver with two operations: `item_at` (cursor → root callable) and `children` (node → its
-callers/callees). The default resolver tries callHierarchy first and falls back to a references-based scan when the
-server does not support callHierarchy. To plug in your own:
+callers/callees). Children items carry `call_range`, the range of the call site the edge points at (where the caller
+invokes the child, or the parent invokes the callee). The default resolver tries callHierarchy first and falls back to a
+references-based scan when the server does not support callHierarchy. To plug in your own:
 
 ```lua
 -- after :Neotree calltree has opened at least once, or via state hooks

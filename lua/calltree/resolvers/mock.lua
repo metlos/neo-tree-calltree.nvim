@@ -3,6 +3,9 @@
 ---  resolver.item_at({ bufnr, position, clients }, callback(err, root_item))
 ---  resolver.children({ direction, item }, callback(err, items))
 ---where items are lsp.CallHierarchyItem tables and errors are strings.
+---Children items may carry call_range (an lsp.Range): the range of the
+---call site the edge points at (fromRanges[1] for callHierarchy, the
+---attributed reference hit for the references fallback).
 local M = {}
 
 ---@class ct.mock.ResolverSpec

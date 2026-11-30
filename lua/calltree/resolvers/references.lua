@@ -57,7 +57,8 @@ M.item_at = function(args, callback)
 end
 
 ---Attribute each reference hit to its innermost enclosing function symbol
----in the hit's file, deduped by symbol key.
+---in the hit's file, deduped by symbol key; each caller's call site is the
+---range of its first attributed hit.
 ---@param client table vim.lsp.Client
 ---@param hits table[] lsp.Location[]
 ---@param callback fun(callers: lsp.CallHierarchyItem[])
@@ -76,6 +77,7 @@ local function attribute_hits(client, hits, callback)
       local position = { loc.range.start.line, loc.range.start.character }
       local enclosing = lsp.innermost_containing(symbols, position, loc.uri)
       if enclosing then
+        enclosing.call_range = loc.range
         table.insert(callers, enclosing)
       end
       pending = pending - 1
@@ -215,6 +217,8 @@ local function resolve_callees(client, item, callback)
           local position = { loc.range.start.line, loc.range.start.character }
           resolve_definition(client, position, loc.uri, function(def)
             if def then
+              -- the call site is where the parent's body invokes the callee
+              def.call_range = loc.range
               table.insert(callees, def)
             end
             pending = pending - 1

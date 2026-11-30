@@ -103,6 +103,15 @@ describe("references resolver", function()
       local out = resolve(refs.children, { direction = "callers", item = item("foo", "file:///a1.lua", 0, 4) })
       assert.is_nil(out.err)
       assert.same({ "bar", "baz" }, names_of(out.result))
+      -- each caller's call site is the first attributed hit's range
+      local bar = vim.tbl_filter(function(i)
+        return i.name == "bar"
+      end, out.result)[1]
+      assert.same({ start = { line = 10, character = 1 }, ["end"] = { line = 10, character = 4 } }, bar.call_range)
+      local baz = vim.tbl_filter(function(i)
+        return i.name == "baz"
+      end, out.result)[1]
+      assert.same({ start = { line = 1, character = 1 }, ["end"] = { line = 1, character = 4 } }, baz.call_range)
 
       local req = vim.tbl_filter(function(r)
         return r.method == "textDocument/references"
@@ -210,6 +219,35 @@ describe("references resolver", function()
       assert.is_nil(out.err)
       -- qux twice deduped; zap's hit is in b5.lua, not inside foo's body
       assert.same({ "qux" }, names_of(out.result))
+      -- the callee's call site is the first in-body hit's range
+      local qux = out.result[1]
+      assert.same({ start = { line = 2, character = 1 }, ["end"] = { line = 2, character = 4 } }, qux.call_range)
+    end)
+
+    it("keeps the first hit's range when one caller calls the child multiple times", function()
+      local routes = {
+        ["textDocument/references"] = function(p)
+          if p.textDocument.uri == "file:///a9.lua" then
+            return { hit("file:///b9.lua", 5), hit("file:///b9.lua", 8) }
+          end
+          return {}
+        end,
+        ["textDocument/documentSymbol"] = function(p)
+          if p.textDocument.uri == "file:///b9.lua" then
+            return { fn_sym("bar", 0, 30) }
+          end
+          return {}
+        end,
+      }
+      local restore = fake_lsp({ make_client(routes) })
+      finally(restore)
+
+      local out = resolve(refs.children, { direction = "callers", item = item("foo", "file:///a9.lua", 0, 4) })
+      assert.same({ "bar" }, names_of(out.result))
+      assert.same(
+        { start = { line = 5, character = 1 }, ["end"] = { line = 5, character = 4 } },
+        out.result[1].call_range
+      )
     end)
 
     it("derives a name from the file when the definition file has no symbols", function()

@@ -43,7 +43,9 @@ end
 
 ---Resolve incoming/outgoing edges for an item on one client.
 ---incoming/outgoingCalls return CallHierarchyCall[]; the item sits in .from
----(callers) or .to (callees). Errors resolve to an empty item list.
+---(callers) or .to (callees), and fromRanges holds the call sites of the
+---edge — the first range is kept as the item's call_range. Errors resolve
+---to an empty item list.
 ---@param client table vim.lsp.Client
 ---@param bufnr integer
 ---@param direction ct.Direction
@@ -56,6 +58,7 @@ local function request_edges(client, bufnr, direction, item, callback)
     for _, call in ipairs(err and {} or result or {}) do
       local edge = direction == "callers" and call.from or call.to
       if edge then
+        edge.call_range = (call.fromRanges or {})[1]
         table.insert(items, edge)
       end
     end

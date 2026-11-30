@@ -21,6 +21,7 @@ local M = {}
 ---@field position ct.Loc start of the symbol's definition range
 ---@field end_position ct.Loc end of the symbol's definition range
 ---@field selection_range ct.LocRange range of the symbol's name (jump target)
+---@field call_range ct.LocRange? range of the call site this node's edge points at (jump target fallback)
 ---@field item ct.Item the underlying callHierarchy item
 ---@field direction ct.Direction? direction of the tree (root node only)
 ---@field loaded boolean? whether the node's children were fetched already
@@ -82,6 +83,9 @@ M.make_node = function(id, item)
     node.extra.selection_range = range_of(item.selectionRange)
   else
     node.extra.selection_range = range_of(r)
+  end
+  if item.call_range then
+    node.extra.call_range = range_of(item.call_range)
   end
   return node
 end
