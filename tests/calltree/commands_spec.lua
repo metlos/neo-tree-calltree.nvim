@@ -333,6 +333,158 @@ describe("calltree commands", function()
     end)
   end)
 
+  describe("background refresh fan-out", function()
+    -- manager.refresh(source_name) ignores its argument and navigates every
+    -- state in the current tab: a file write, git event or cwd change in any
+    -- other source (e.g. the default-on enable_refresh_on_write) reaches the
+    -- calltree as a navigate with no path_to_reveal.
+
+    -- Open the tree with a resolver that maps the cursor position to a focus:
+    -- the first line of TARGET resolves main, anything below it bar. Records
+    -- every position it was asked to resolve.
+    local function open_position_aware(positions)
+      local state = manager.get_state("calltree")
+      state.extra = {
+        direction = "callers",
+        resolver = {
+          item_at = function(args, cb)
+            table.insert(positions, args.position)
+            cb(nil, args.position[1] == 0 and main_item() or bar_item())
+          end,
+          children = function(args, cb)
+            if args.item.name == "main" then
+              cb(nil, { bar_item() })
+            else
+              cb(nil, { main_item() })
+            end
+          end,
+        },
+      }
+      vim.cmd("Neotree calltree left")
+      wait_for(function()
+        return state.tree ~= nil and state.tree:get_node("calltree_root.1") ~= nil
+      end)
+      return state
+    end
+
+    it("keeps the focus and expansion when another source refreshes", function()
+      local positions = {}
+      local state = open_position_aware(positions)
+      assert.equal("Callers of main", state.tree:get_nodes()[1].name)
+
+      state.commands.expand_node(state, state.tree:get_node("calltree_root.1"))
+      wait_for(function()
+        return state.tree:get_node("calltree_root.1.1") ~= nil
+      end)
+
+      -- the user switches to the editor and moves onto another element
+      vim.api.nvim_set_current_win(state.lsp_winid)
+      vim.api.nvim_win_set_cursor(state.lsp_winid, { 2, 0 })
+
+      manager.refresh("filesystem")
+      vim.wait(100, function() return false end, 50)
+
+      assert.equal(1, #positions, "no second resolution at the moved cursor")
+      assert.equal("Callers of main", state.tree:get_nodes()[1].name, "focus kept")
+      assert.is_truthy(state.tree:get_node("calltree_root.1"):is_expanded(), "expansion kept")
+      assert.is_truthy(state.tree:get_node("calltree_root.1.1"), "fetched children kept")
+    end)
+
+    it("drops a background refresh that fires while the focus resolves", function()
+      local resolves = 0
+      local resolve_item
+      local state = manager.get_state("calltree")
+      state.extra = {
+        direction = "callers",
+        resolver = {
+          item_at = function(_, cb)
+            resolves = resolves + 1
+            resolve_item = cb
+          end,
+          children = function(args, cb)
+            if args.item.name == "main" then
+              cb(nil, { bar_item() })
+            else
+              cb(nil, {})
+            end
+          end,
+        },
+      }
+      vim.cmd("Neotree calltree left")
+      wait_for(function()
+        return resolve_item ~= nil
+      end)
+      local first_resolve = resolve_item
+
+      -- the user switches to the editor; the cursor lands on another element
+      vim.api.nvim_set_current_win(state.lsp_winid)
+      vim.api.nvim_win_set_cursor(state.lsp_winid, { 2, 0 })
+
+      -- the refresh arrives while the focus is still resolving
+      manager.refresh("filesystem")
+
+      -- the original resolution completes afterwards
+      first_resolve(nil, main_item())
+      wait_for(function()
+        local root = state.tree:get_nodes()[1]
+        return root ~= nil and root.name == "Callers of main"
+      end)
+
+      assert.equal(1, resolves, "the background refresh must not start a second resolution")
+    end)
+
+    it("keeps the guard across a state.extra swap (README resolver injection)", function()
+      local positions = {}
+      local state = open_position_aware(positions)
+      assert.equal("Callers of main", state.tree:get_nodes()[1].name)
+
+      -- the README documents swapping state.extra wholesale to inject a
+      -- resolver while the tree is open; internal bookkeeping must survive it
+      state.extra = {
+        direction = "callers",
+        resolver = state.extra.resolver,
+      }
+
+      manager.refresh("filesystem")
+      vim.wait(100, function() return false end, 50)
+
+      assert.equal(1, #positions, "no resolution after an extra swap + refresh")
+      assert.equal("Callers of main", state.tree:get_nodes()[1].name, "focus kept")
+    end)
+
+    it("reveal re-resolves the focus at the moved cursor", function()
+      local positions = {}
+      local state = open_position_aware(positions)
+      assert.equal("Callers of main", state.tree:get_nodes()[1].name)
+
+      vim.api.nvim_set_current_win(state.lsp_winid)
+      vim.api.nvim_win_set_cursor(state.lsp_winid, { 2, 0 })
+      require("neo-tree.command").execute({ source = "calltree", reveal = true })
+
+      wait_for(function()
+        local root = state.tree and state.tree:get_nodes()[1]
+        return root ~= nil and root.name == "Callers of bar"
+      end)
+      assert.equal(2, #positions, "reveal re-resolves at the cursor")
+    end)
+
+    it("reopening after close re-resolves the focus at the cursor", function()
+      local positions = {}
+      local state = open_position_aware(positions)
+      assert.equal("Callers of main", state.tree:get_nodes()[1].name)
+
+      vim.cmd("Neotree close")
+      vim.api.nvim_win_set_cursor(state.lsp_winid, { 2, 0 })
+      vim.cmd("Neotree calltree left")
+
+      wait_for(function()
+        local root = state.tree and state.tree:get_nodes()[1]
+        return root ~= nil and root.name == "Callers of bar"
+      end)
+      assert.equal(2, #positions, "reopen re-resolves at the cursor")
+    end)
+  end)
+
   it("marks children that repeat an ancestor as non-expandable", function()
     local state = open_calltree()
     wait_for(function()

@@ -73,7 +73,9 @@ and re-rooting on it is a no-op.
 not-yet-loaded node it lazily fetches its callers/callees, and it does nothing on non-expandable nodes (childless
 leaves, `↻ recursive` markers). `R` re-renders the tree from the stored root item — expansion state resets and children
 refetch lazily on re-expand. Invoking `:Neotree calltree` again while the window is open just focuses the tree; close
-and reopen it (or press `R`) to resolve a new focus at the code window's cursor.
+and reopen it (or press `R`) to resolve a new focus at the code window's cursor. The tree is immune to background
+refreshes while open (file writes, git or cwd events in other neo-tree sources re-navigate every open source — the
+calltree ignores those, keeping your focus and expansion); `:Neotree calltree reveal` re-resolves at the cursor.
 
 `o` lands where the edge above the node is used: in callers mode, at the caller's invocation of the focus; in callees
 mode, at the parent's invocation of the callee. When the resolver reported no call-site range, the jump falls back to
